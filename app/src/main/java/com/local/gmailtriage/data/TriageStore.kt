@@ -144,6 +144,25 @@ class TriageStore private constructor(private val storageFile: File) {
                 category = "job_alert",
                 action = "archive",
                 note = "Archive daily LinkedIn job alert bursts"
+            ),
+            TriageRulePayload(
+                senderPattern = "learn.mygreatlearning.com",
+                category = "promotion",
+                action = "archive",
+                note = "Archive Great Learning sales/fee-waiver marketing emails"
+            ),
+            TriageRulePayload(
+                senderPattern = "from:no-reply@mygreatlearning.com subject:(\"Daily notification summary\" OR \"Referral\" OR \"Referrals\" OR \"Double the rewards\" OR \"AI Pulse\" OR \"Hackathon\" OR \"Christmas Cheer\" OR \"Global Analytics Summit\" OR \"Last Chance\")",
+                category = "promotion",
+                action = "archive",
+                note = "Archive non-essential Great Learning digests and promos without touching DBA course/payment emails"
+            ),
+            TriageRulePayload(
+                senderPattern = "from:mygreatlearning.com (\"Online class\" OR \"Mentored Learning\" OR \"Program Office\" OR \"Final reminder\" OR \"Reminder - start\" OR \"Assessment update\" OR \"Support Request\" OR \"Learning Content is Live\" OR \"ePortfolio\" OR payment OR invoice OR receipt OR installment OR tuition OR billing OR enrollment OR DBA)",
+                category = "other",
+                action = "move_to_label",
+                targetLabel = "DBA / Great Learning",
+                note = "Allowlist for important Great Learning DBA course, support, and payment updates"
             )
         )
         defaults.forEachIndexed { idx, rule ->

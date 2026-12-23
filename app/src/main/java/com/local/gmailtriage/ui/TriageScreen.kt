@@ -149,8 +149,13 @@ fun TriageScreen(
                             record = rec,
                             enabled = !isRunning,
                             onRunRule = { rule ->
+                                val queryClause = if (rule.senderPattern.contains(":") || rule.senderPattern.contains(" ")) {
+                                    "(${rule.senderPattern})"
+                                } else {
+                                    "from:${rule.senderPattern}"
+                                }
                                 pendingConfirmAction = TriageActionPayload(
-                                    matchQuery = "in:inbox is:unread from:${rule.senderPattern}",
+                                    matchQuery = "in:inbox is:unread $queryClause",
                                     action = rule.action,
                                     targetLabel = rule.targetLabel,
                                     maxMessages = 100,
