@@ -60,4 +60,7 @@ dependencies {
 
     // Lightweight HTTP client for Gmail REST API v1
     implementation("com.squareup.okhttp3:okhttp:4.12.0") // Apache-2.0
+
+    // Android OAuth AuthorizationClient (no client secret, package name + SHA-1 verified)
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
 }

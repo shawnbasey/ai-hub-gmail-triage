@@ -22,4 +22,9 @@ Standalone Android companion app that plugs into [`shawnbasey/ai-hub`](https://g
    ```
 2. Set your signed AI Host APK certificate SHA-256 in `gradle.properties` or via `-PAI_HOST_CERT_SHA256=<hex>` so `BaseAiHostConnectorService` trusts your `ai-hub` install.
 3. Open `ai-hub-gmail-triage` in Android Studio and install on your Android device alongside `ai-hub`. `CompanionAppDiscovery` in `ai-hub` will automatically discover `GmailTriageConnectorService` via `com.aihost.action.CONNECT_APP`.
-4. For production Google Sign-In on Android, wire Google Play Services `AuthorizationClient` requesting the narrow `https://www.googleapis.com/auth/gmail.modify` scope and pass the short-lived access token into `GmailAuthSession.setToken(...)` (kept strictly in RAM, never persisted to disk).
+4. **Enable free Android Gmail OAuth (zero secrets in GitHub):**
+   - In Google Cloud Console (no billing account required), enable the **Gmail API** and create an **OAuth Client ID** of type **Android**:
+     - Package name: `com.local.gmailtriage`
+     - SHA-1 certificate fingerprint: your local debug/release keystore SHA-1 (`./gradlew signingReport`)
+   - Add your Gmail address under **OAuth consent screen -> Audience -> Test users** while the app is in Testing mode.
+   - No client secret or `google-services.json` is needed; `GmailPlayAuthManager` uses Google Play Services `AuthorizationClient` with the narrow `gmail.modify` scope and keeps tokens strictly in RAM via `GmailAuthSession`.

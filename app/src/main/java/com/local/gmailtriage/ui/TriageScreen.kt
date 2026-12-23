@@ -1,5 +1,7 @@
 package com.local.gmailtriage.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -44,6 +45,7 @@ import com.aihost.contract.IpcRecordDto
 import com.local.gmailtriage.data.TriageStore
 import com.local.gmailtriage.gmail.GmailApiClient
 import com.local.gmailtriage.gmail.GmailAuthSession
+import com.local.gmailtriage.gmail.GmailPlayAuthManager
 import com.local.gmailtriage.schema.GmailTriageSchemas
 import com.local.gmailtriage.schema.TriageActionPayload
 import com.local.gmailtriage.schema.TriageRulePayload
@@ -56,17 +58,55 @@ import java.time.LocalDate
 @Composable
 fun TriageScreen(
     store: TriageStore,
-    gmailApi: GmailApiClient
+    gmailApi: GmailApiClient,
+    authManager: GmailPlayAuthManager
 ) {
     val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableIntStateOf(0) }
     var records by remember { mutableStateOf(store.listAll()) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isRunning by remember { mutableStateOf(false) }
+    var isAuthorizing by remember { mutableStateOf(false) }
 
     var pendingConfirmAction by remember { mutableStateOf<TriageActionPayload?>(null) }
-    var showTokenDialog by remember { mutableStateOf(false) }
     var hasSessionToken by remember { mutableStateOf(GmailAuthSession.getValidToken() != null) }
+
+    val consentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        isAuthorizing = false
+        authManager.handleResolutionResult(
+            resultCode = activityResult.resultCode,
+            data = activityResult.data,
+            onAuthorized = {
+                hasSessionToken = true
+                statusMessage = "Gmail authorized via Google Play Services (token held in RAM only)."
+            },
+            onError = { err ->
+                hasSessionToken = GmailAuthSession.getValidToken() != null
+                statusMessage = err
+            }
+        )
+    }
+
+    fun startGmailSignIn() {
+        isAuthorizing = true
+        authManager.requestGmailAuthorization(
+            onAuthorized = {
+                isAuthorizing = false
+                hasSessionToken = true
+                statusMessage = "Gmail authorized via Google Play Services (token held in RAM only)."
+            },
+            onResolutionRequired = { intentSenderRequest ->
+                consentLauncher.launch(intentSenderRequest)
+            },
+            onError = { err ->
+                isAuthorizing = false
+                hasSessionToken = GmailAuthSession.getValidToken() != null
+                statusMessage = err
+            }
+        )
+    }
 
     val rules = remember(records) {
         records.filter { it.shapeName == GmailTriageSchemas.SHAPE_TRIAGE_RULE }
@@ -80,16 +120,25 @@ fun TriageScreen(
             TopAppBar(
                 title = { Text("Gmail Triage") },
                 actions = {
-                    TextButton(onClick = {
-                        if (hasSessionToken) {
-                            GmailAuthSession.clear()
-                            hasSessionToken = false
-                            statusMessage = "Gmail session cleared from memory."
-                        } else {
-                            showTokenDialog = true
+                    TextButton(
+                        enabled = !isAuthorizing,
+                        onClick = {
+                            if (hasSessionToken) {
+                                authManager.disconnect()
+                                hasSessionToken = false
+                                statusMessage = "Gmail session cleared from memory."
+                            } else {
+                                startGmailSignIn()
+                            }
                         }
-                    }) {
-                        Text(if (hasSessionToken) "Disconnect Gmail" else "Connect Gmail")
+                    ) {
+                        Text(
+                            when {
+                                isAuthorizing -> "Connecting..."
+                                hasSessionToken -> "Disconnect Gmail"
+                                else -> "Connect Gmail"
+                            }
+                        )
                     }
                 }
             )
@@ -103,9 +152,9 @@ fun TriageScreen(
         ) {
             Text(
                 text = if (hasSessionToken) {
-                    "Gmail session active in memory · AI Host IPC service ready"
+                    "Gmail session active in RAM · AI Host IPC service ready"
                 } else {
-                    "AI Host IPC service ready · Connect Gmail to execute triage actions"
+                    "AI Host IPC service ready · Tap Connect Gmail to authorize via Play Services"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -203,8 +252,8 @@ fun TriageScreen(
                         pendingConfirmAction = null
                         val token = GmailAuthSession.getValidToken()
                         if (token == null) {
-                            statusMessage = "Connect Gmail first to run live triage actions."
-                            showTokenDialog = true
+                            statusMessage = "Authorizing Gmail first—tap Run again after consent completes."
+                            startGmailSignIn()
                             return@Button
                         }
                         isRunning = true
@@ -229,50 +278,6 @@ fun TriageScreen(
             },
             dismissButton = {
                 OutlinedButton(onClick = { pendingConfirmAction = null }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-
-    if (showTokenDialog) {
-        var tokenInput by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showTokenDialog = false },
-            title = { Text("Connect Gmail Session") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Wire Android Google Sign-In / AuthorizationClient here in production. " +
-                            "For local dev testing, you can paste a short-lived gmail.modify OAuth access token " +
-                            "(kept strictly in RAM, never saved to disk).",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = tokenInput,
-                        onValueChange = { tokenInput = it },
-                        label = { Text("OAuth access token (in-memory)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (tokenInput.isNotBlank()) {
-                            GmailAuthSession.setToken(tokenInput)
-                            hasSessionToken = true
-                            statusMessage = "Gmail session active in memory."
-                        }
-                        showTokenDialog = false
-                    }
-                ) {
-                    Text("Save in Memory")
-                }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { showTokenDialog = false }) {
                     Text("Cancel")
                 }
             }

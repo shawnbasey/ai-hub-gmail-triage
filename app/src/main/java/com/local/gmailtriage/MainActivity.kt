@@ -11,6 +11,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.graphics.Color
 import com.local.gmailtriage.data.TriageStore
 import com.local.gmailtriage.gmail.GmailApiClient
+import com.local.gmailtriage.gmail.GmailPlayAuthManager
 import com.local.gmailtriage.ui.TriageScreen
 
 private val LightColors = lightColorScheme(
@@ -34,12 +35,14 @@ class MainActivity : ComponentActivity() {
 
         val store = TriageStore.getInstance(applicationContext)
         val gmailApi = GmailApiClient()
+        val authManager = GmailPlayAuthManager(this)
 
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
                 TriageScreen(
                     store = store,
-                    gmailApi = gmailApi
+                    gmailApi = gmailApi,
+                    authManager = authManager
                 )
             }
         }
