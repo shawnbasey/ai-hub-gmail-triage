@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Isolated to this connector app; ai-hub itself needs no Gmail permissions. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Must match the signature-level permission declared by AI Host. -->
+    <uses-permission android:name="com.aihost.permission.BIND_CONNECTOR" />
+
+    <application
+        android:allowBackup="false"
+        android:label="Gmail Triage"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Discovered automatically by AI Host via ACTION_CONNECT_APP -->
+        <service
+            android:name=".ipc.GmailTriageConnectorService"
+            android:exported="true"
+            android:permission="com.aihost.permission.BIND_CONNECTOR">
+            <intent-filter>
+                <action android:name="com.aihost.action.CONNECT_APP" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
