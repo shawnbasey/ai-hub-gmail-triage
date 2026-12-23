@@ -1,0 +1,140 @@
+name: Build & Release Gmail Triage APK
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional release tag to publish (e.g. v0.1.0). Leave empty for artifact-only build."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout ai-hub-gmail-triage
+        uses: actions/checkout@v4
+        with:
+          path: ai-hub-gmail-triage
+
+      - name: Checkout sibling ai-hub (:aihost-contract)
+        uses: actions/checkout@v4
+        with:
+          repository: shawnbasey/ai-hub
+          path: ai-hub
+          token: ${{ secrets.AI_HUB_READ_TOKEN || github.token }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Determine release version
+        id: version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            PUBLISH="true"
+          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+            TAG="${{ inputs.release_tag }}"
+            PUBLISH="true"
+          else
+            TAG="dev-${GITHUB_SHA::7}"
+            PUBLISH="false"
+          fi
+          VERSION_NAME="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
+
+      - name: Decode Android signing keystore and derive AI Host cert SHA-256
+        id: keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          EXPLICIT_AI_HOST_CERT_SHA256: ${{ secrets.AI_HOST_CERT_SHA256 }}
+        run: |
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/release.keystore.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+
+            if [[ -n "$EXPLICIT_AI_HOST_CERT_SHA256" ]]; then
+              CERT_SHA256="$EXPLICIT_AI_HOST_CERT_SHA256"
+            else
+              CERT_SHA256=$(keytool -list -v -keystore "$KEYSTORE_FILE" -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+                | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+            fi
+            echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; APK will be signed with the debug keystore."
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "cert_sha256=${EXPLICIT_AI_HOST_CERT_SHA256}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build release APK
+        working-directory: ai-hub-gmail-triage
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          AI_HOST_CERT_SHA256: ${{ steps.keystore.outputs.cert_sha256 }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease \
+            -PAPP_VERSION_NAME="${{ steps.version.outputs.version_name }}" \
+            -PAPP_VERSION_CODE="${{ steps.version.outputs.version_code }}"
+
+      - name: Prepare APK asset
+        id: apk
+        shell: bash
+        run: |
+          APK_SRC=$(find ai-hub-gmail-triage/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          APK_OUT="${RUNNER_TEMP}/ai-hub-gmail-triage-${{ steps.version.outputs.tag }}.apk"
+          cp "$APK_SRC" "$APK_OUT"
+          echo "path=${APK_OUT}" >> "$GITHUB_OUTPUT"
+          echo "name=ai-hub-gmail-triage-${{ steps.version.outputs.tag }}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-hub-gmail-triage-apk-${{ steps.version.outputs.tag }}
+          path: ${{ steps.apk.outputs.path }}
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: steps.version.outputs.publish == 'true'
+        working-directory: ai-hub-gmail-triage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${{ steps.apk.outputs.path }}" --clobber
+          else
+            gh release create "$TAG" "${{ steps.apk.outputs.path }}" \
+              --title "AI Hub Gmail Triage ${TAG}" \
+              --notes "Android APK for AI Hub Gmail Triage module (${TAG}). Signed with release keystore: ${{ steps.keystore.outputs.signed }}." \
+              --generate-notes
+          fi

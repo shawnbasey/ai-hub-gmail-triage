@@ -13,15 +13,34 @@ android {
         applicationId = "com.local.gmailtriage"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = (project.findProperty("APP_VERSION_CODE") as String?)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("APP_VERSION_NAME") as String?) ?: "0.1.0"
 
         // Override in local.properties or CI with your signed AI Host APK cert SHA-256 hex digest.
         buildConfigField(
             "String",
             "TRUSTED_AI_HOST_CERT_SHA256",
-            "\"${project.findProperty("AI_HOST_CERT_SHA256") ?: "REPLACE_WITH_AI_HOST_SIGNING_CERT_SHA256"}\""
+            "\"${project.findProperty("AI_HOST_CERT_SHA256") ?: System.getenv("AI_HOST_CERT_SHA256") ?: "REPLACE_WITH_AI_HOST_SIGNING_CERT_SHA256"}\""
         )
+    }
+
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    signingConfigs {
+        if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
     }
 
     buildFeatures {
